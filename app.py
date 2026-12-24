@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Airline Tycoon File Explorer 0.6 - Windows Edition.
+"""Airline Tycoon File Explorer 0.7 - Windows Edition.
 
-Etap 1: import PNG do podgladu, porownanie z oryginalem i przywracanie.
-Oryginalne archiwum GLI nie jest modyfikowane. Zapis zmodyfikowanego GLI
-zostanie dodany dopiero po przetestowaniu podgladu i konwersji pikseli.
+Version 0.7 adds safe same-size PNG replacement saving to a new GLI file.
+The original archive is never overwritten by the application.
 """
 
 import os
@@ -107,7 +106,7 @@ class GLIReader:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Airline Tycoon File Explorer — Windows Edition 0.6")
+        self.setWindowTitle("Airline Tycoon File Explorer — Windows Edition 0.7")
         self.resize(1380, 850)
         self.reader = None
         self.visible_resources = []
@@ -223,16 +222,20 @@ class MainWindow(QMainWindow):
         self.export_one_btn.clicked.connect(self.export_selected)
         self.export_all_btn = QPushButton("Export all images")
         self.export_all_btn.clicked.connect(self.export_all)
+        self.save_archive_btn = QPushButton("Save modified GLI as…")
+        self.save_archive_btn.clicked.connect(self.save_modified_archive)
+        self.save_archive_btn.setEnabled(False)
         bottom.addWidget(self.import_btn)
         bottom.addWidget(self.restore_btn)
         bottom.addWidget(self.export_one_btn)
         bottom.addWidget(self.export_all_btn)
+        bottom.addWidget(self.save_archive_btn)
         bottom.addStretch(1)
         main.addLayout(bottom)
 
         self.setStatusBar(QStatusBar())
         self.apply_language()
-        self.setStatus("Ready — replacements are preview-only for now")
+        self.setStatus("Ready — import PNG replacements, then save them as a new GLI file")
 
     def text(self, polish, english):
         return english if self.language == "ENG" else polish
@@ -240,13 +243,13 @@ class MainWindow(QMainWindow):
     def toggle_language(self):
         self.language = "PL" if self.language == "ENG" else "ENG"
         self.apply_language()
-        self.setStatus(self.text("Gotowy — podmiany są na razie tylko w podglądzie", "Ready — replacements are preview-only for now"))
+        self.setStatus(self.text("Gotowy — zaimportuj PNG, a następnie zapisz je jako nowy plik GLI", "Ready — import PNG replacements, then save them as a new GLI file"))
         if self.reader is not None and self.selected_resource is not None:
             self.select_resource()
 
     def apply_language(self):
         en = self.language == "ENG"
-        self.setWindowTitle("Airline Tycoon File Explorer — Windows Edition 0.6")
+        self.setWindowTitle("Airline Tycoon File Explorer — Windows Edition 0.7")
         self.open_btn.setText("Open GLI archive" if en else "Otwórz archiwum GLI")
         self.file_label.setText("No archive opened" if en and self.reader is None else ("Nie otwarto archiwum" if self.reader is None else os.path.basename(self.current_path or "")))
         self.language_btn.setText("PL" if en else "ENG")
@@ -268,16 +271,17 @@ class MainWindow(QMainWindow):
             if en:
                 archive_text = (f"File: {os.path.basename(self.current_path)}\nFormat: GLIB2\nSize: {self.archive_size:,} B ({self.archive_size / 1024:.2f} KB)\n"
                                 f"Resources: {count}\nResource table start: 0x48\nEntry size: 17 B\n\n"
-                                "PNG replacements in version 0.6 are temporary and do not modify the source file.")
+                                "Same-size PNG replacements can be saved as a new GLI file. The source archive is never overwritten.")
             else:
                 archive_text = (f"Plik: {os.path.basename(self.current_path)}\nFormat: GLIB2\nRozmiar: {self.archive_size:,} B ({self.archive_size / 1024:.2f} KB)\n"
                                 f"Liczba zasobów: {count}\nPoczątek tabeli: 0x48\nRozmiar wpisu: 17 B\n\n"
-                                "Podmiany PNG w wersji 0.6 są tymczasowe i nie zmieniają pliku źródłowego.")
+                                "Podmiany PNG o oryginalnych wymiarach można zapisać jako nowy plik GLI. Plik źródłowy nie jest nadpisywany.")
             self.archive_info.setPlainText(archive_text)
         self.import_btn.setText("Import PNG — preview replacement" if en else "Importuj PNG — podgląd podmiany")
         self.restore_btn.setText("Restore original" if en else "Przywróć oryginał")
         self.export_one_btn.setText("Export selected image" if en else "Eksportuj wybraną grafikę")
         self.export_all_btn.setText("Export all images" if en else "Eksportuj wszystkie grafiki")
+        self.save_archive_btn.setText("Save modified GLI as…" if en else "Zapisz zmodyfikowane GLI jako…")
 
     def setStatus(self, message):
         # Status strings are passed in both languages by the UI actions.
@@ -301,6 +305,7 @@ class MainWindow(QMainWindow):
             self.reader = reader
             self.current_path = path
             self.replacements.clear()
+            self.save_archive_btn.setEnabled(False)
             self.file_label.setText(os.path.basename(path))
             self.populate_table(reader.resources)
             size = os.path.getsize(path)
@@ -308,11 +313,11 @@ class MainWindow(QMainWindow):
             if self.language == "ENG":
                 archive_text = (f"File: {os.path.basename(path)}\nFormat: GLIB2\nSize: {size:,} B ({size / 1024:.2f} KB)\n"
                                 f"Resources: {len(reader.resources)}\nResource table start: 0x48\nEntry size: 17 B\n\n"
-                                "PNG replacements in version 0.6 are temporary and do not modify the source file.")
+                                "Same-size PNG replacements can be saved as a new GLI file. The source archive is never overwritten.")
             else:
                 archive_text = (f"Plik: {os.path.basename(path)}\nFormat: GLIB2\nRozmiar: {size:,} B ({size / 1024:.2f} KB)\n"
                                 f"Liczba zasobów: {len(reader.resources)}\nPoczątek tabeli: 0x48\nRozmiar wpisu: 17 B\n\n"
-                                "Podmiany PNG w wersji 0.6 są tymczasowe i nie zmieniają pliku źródłowego.")
+                                "Podmiany PNG o oryginalnych wymiarach można zapisać jako nowy plik GLI. Plik źródłowy nie jest nadpisywany.")
             self.archive_info.setPlainText(archive_text)
             self.apply_language()
             self.info.clear()
@@ -461,6 +466,7 @@ class MainWindow(QMainWindow):
                 "height": received[1],
                 "source_path": path,
             }
+            self.save_archive_btn.setEnabled(True)
             self.update_replacement_preview()
             if self.language == "ENG":
                 import_details = (f"\n\nPNG imported: {os.path.basename(path)}\n"
@@ -475,12 +481,108 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "PNG import error" if self.language == "ENG" else "Błąd importu PNG", str(exc))
 
+    @staticmethod
+    def _encode_replacement_pixels(image, pixel_format):
+        """Convert an RGB PIL image to the archive's raw pixel format."""
+        import numpy as np
+
+        rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        if pixel_format == "RGB888":
+            return rgb.tobytes(order="C")
+        if pixel_format == "RGB565":
+            r = (rgb[:, :, 0].astype(np.uint16) >> 3) & 0x1F
+            g = (rgb[:, :, 1].astype(np.uint16) >> 2) & 0x3F
+            b = (rgb[:, :, 2].astype(np.uint16) >> 3) & 0x1F
+            packed = (r << 11) | (g << 5) | b
+            return packed.astype("<u2", copy=False).tobytes(order="C")
+        raise ValueError("Unsupported pixel format / Nieobsługiwany format pikseli")
+
+    def save_modified_archive(self):
+        """Save same-dimension replacements while preserving all archive offsets."""
+        if self.reader is None or not self.replacements:
+            QMessageBox.information(
+                self, "Save GLI" if self.language == "ENG" else "Zapis GLI",
+                "Import at least one PNG replacement first." if self.language == "ENG" else "Najpierw zaimportuj przynajmniej jedną grafikę PNG."
+            )
+            return
+
+        base = os.path.splitext(self.current_path or "archive.gli")[0] + "_modified.gli"
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save modified GLI archive" if self.language == "ENG" else "Zapisz zmodyfikowane archiwum GLI",
+            base,
+            "GLI archives (*.gli)" if self.language == "ENG" else "Archiwa GLI (*.gli)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".gli"):
+            path += ".gli"
+        if os.path.abspath(path).casefold() == os.path.abspath(self.current_path).casefold():
+            QMessageBox.warning(
+                self, "Protected original" if self.language == "ENG" else "Ochrona oryginału",
+                "Choose a different file name. The source archive will not be overwritten." if self.language == "ENG" else "Wybierz inną nazwę pliku. Archiwum źródłowe nie zostanie nadpisane."
+            )
+            return
+
+        try:
+            output = bytearray(self.reader.data)
+            for name, replacement in self.replacements.items():
+                resource = next((r for r in self.reader.resources if r["name"] == name), None)
+                if resource is None:
+                    raise ValueError(f"Resource not found: {name}")
+                if resource["format"] not in ("RGB565", "RGB888"):
+                    raise ValueError(f"Unsupported resource format: {name}")
+                image = replacement["image"]
+                if image.size != (resource["width"], resource["height"]):
+                    raise ValueError(f"Dimensions changed for {name}. Re-import an image with the original dimensions.")
+                pixel_bytes = self._encode_replacement_pixels(image, resource["format"])
+                if len(pixel_bytes) != resource["data_size"]:
+                    raise ValueError(f"Encoded data size mismatch for {name}.")
+                start = resource["offset"] + resource["header_size"]
+                end = start + resource["data_size"]
+                if end > len(output):
+                    raise ValueError(f"Resource data exceeds archive bounds: {name}")
+                output[start:end] = pixel_bytes
+
+            # Verify the generated archive can be parsed and all resource locations remain intact.
+            temp_path = path + ".tmp"
+            with open(temp_path, "wb") as f:
+                f.write(output)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                check = GLIReader(temp_path)
+                if len(check.resources) != len(self.reader.resources):
+                    raise ValueError("Verification failed: resource count changed.")
+                for old, new in zip(self.reader.resources, check.resources):
+                    if old["name"] != new["name"] or old["offset"] != new["offset"] or old["data_size"] != new["data_size"]:
+                        raise ValueError("Verification failed: archive resource layout changed.")
+                os.replace(temp_path, path)
+            except Exception:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+                raise
+
+            self.setStatus(
+                f"Saved modified archive: {path}" if self.language == "ENG" else f"Zapisano zmodyfikowane archiwum: {path}"
+            )
+            QMessageBox.information(
+                self, "GLI saved" if self.language == "ENG" else "Zapisano GLI",
+                (f"Modified archive saved successfully.\n\nFile: {path}\nReplaced resources: {len(self.replacements)}\n\nThe original archive was not changed." if self.language == "ENG" else
+                 f"Zmodyfikowane archiwum zapisano pomyślnie.\n\nPlik: {path}\nPodmienione zasoby: {len(self.replacements)}\n\nOryginalne archiwum nie zostało zmienione.")
+            )
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Save error" if self.language == "ENG" else "Błąd zapisu", str(exc)
+            )
+
     def restore_original(self):
         if self.selected_resource is None:
             return
         name = self.selected_resource["name"]
         if name in self.replacements:
             del self.replacements[name]
+        self.save_archive_btn.setEnabled(bool(self.replacements))
         self.clear_replacement_preview(self.text("Przywrócono oryginał", "Original restored"))
         self.select_resource()
         self.setStatus(f"Restored original preview for resource {name}" if self.language == "ENG" else f"Przywrócono oryginalny podgląd zasobu {name}")
