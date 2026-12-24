@@ -35,7 +35,7 @@ class GLIReader:
     def parse(self):
         data = self.data
         if data[:5] != b"GLIB2":
-            raise ValueError("Nieznany format archiwum!")
+            raise ValueError("Unknown archive format!")
 
         pos = 0x48
         record_size = 17
@@ -79,9 +79,9 @@ class GLIReader:
     def extract_image(self, resource_name):
         resource = next((r for r in self.resources if r["name"] == resource_name), None)
         if resource is None:
-            raise ValueError("Nie znaleziono zasobu!")
+            raise ValueError("Resource not found!")
         if resource["format"] is None:
-            raise ValueError("Nieznany format grafiki!")
+            raise ValueError("Unknown image format!")
 
         offset = resource["offset"] + resource["header_size"]
         width, height = resource["width"], resource["height"]
@@ -114,20 +114,26 @@ class MainWindow(QMainWindow):
         self.selected_resource = None
         self.current_image = None
         self.current_path = None
+        self.archive_size = None
         # Podmiany istnieja tylko w pamieci programu. Oryginalny GLI pozostaje nietkniety.
         self.replacements = {}
+        self.language = "ENG"  # Always start in English.
 
         root = QWidget()
         self.setCentralWidget(root)
         main = QVBoxLayout(root)
 
         top = QHBoxLayout()
-        self.open_btn = QPushButton("Otwórz archiwum GLI")
+        self.open_btn = QPushButton("Open GLI archive")
         self.open_btn.clicked.connect(self.open_archive)
-        self.file_label = QLabel("Nie otwarto archiwum")
+        self.file_label = QLabel("No archive opened")
         self.file_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         top.addWidget(self.open_btn)
         top.addWidget(self.file_label, 1)
+        self.language_btn = QPushButton("PL")
+        self.language_btn.setToolTip("Switch to Polish")
+        self.language_btn.clicked.connect(self.toggle_language)
+        top.addWidget(self.language_btn)
         main.addLayout(top)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -136,7 +142,7 @@ class MainWindow(QMainWindow):
         left = QWidget()
         left_layout = QVBoxLayout(left)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Szukaj zasobu…")
+        self.search.setPlaceholderText("Search resources…")
         self.search.textChanged.connect(self.filter_resources)
         left_layout.addWidget(self.search)
 
@@ -157,17 +163,19 @@ class MainWindow(QMainWindow):
 
         # Dwa niezalezne panele: oryginal i importowana grafika.
         previews = QSplitter(Qt.Horizontal)
-        original_box = QGroupBox("Oryginał z archiwum")
+        original_box = QGroupBox("Original from archive")
+        self.original_box = original_box
         original_layout = QVBoxLayout(original_box)
-        self.preview = QLabel("Wybierz grafikę z listy")
+        self.preview = QLabel("Select an image from the list")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(250, 250)
         self.preview.setStyleSheet("QLabel { background: #252525; color: #dddddd; border: 1px solid #555; }")
         original_layout.addWidget(self.preview)
 
-        replacement_box = QGroupBox("Podgląd podmiany")
+        replacement_box = QGroupBox("Replacement preview")
+        self.replacement_box = replacement_box
         replacement_layout = QVBoxLayout(replacement_box)
-        self.replacement_preview = QLabel("Nie zaimportowano grafiki")
+        self.replacement_preview = QLabel("No image imported")
         self.replacement_preview.setAlignment(Qt.AlignCenter)
         self.replacement_preview.setMinimumSize(250, 250)
         self.replacement_preview.setStyleSheet("QLabel { background: #252525; color: #dddddd; border: 1px solid #555; }")
@@ -179,7 +187,8 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(previews, 3)
 
         zoom_row = QHBoxLayout()
-        zoom_row.addWidget(QLabel("Powiększenie"))
+        self.zoom_label = QLabel("Zoom")
+        zoom_row.addWidget(self.zoom_label)
         self.zoom = QSlider(Qt.Horizontal)
         self.zoom.setRange(25, 400)
         self.zoom.setValue(100)
@@ -197,22 +206,22 @@ class MainWindow(QMainWindow):
         self.hex_view.setReadOnly(True)
         self.archive_info = QTextEdit()
         self.archive_info.setReadOnly(True)
-        self.tabs.addTab(self.info, "Informacje o zasobie")
-        self.tabs.addTab(self.hex_view, "Nagłówek HEX")
-        self.tabs.addTab(self.archive_info, "Informacje o archiwum")
+        self.tabs.addTab(self.info, "Resource information")
+        self.tabs.addTab(self.hex_view, "HEX header")
+        self.tabs.addTab(self.archive_info, "Archive information")
         right_layout.addWidget(self.tabs, 2)
         splitter.addWidget(right)
         splitter.setSizes([470, 910])
 
         bottom = QHBoxLayout()
-        self.import_btn = QPushButton("Importuj PNG — podgląd podmiany")
+        self.import_btn = QPushButton("Import PNG — preview replacement")
         self.import_btn.clicked.connect(self.import_replacement)
-        self.restore_btn = QPushButton("Przywróć oryginał")
+        self.restore_btn = QPushButton("Restore original")
         self.restore_btn.clicked.connect(self.restore_original)
         self.restore_btn.setEnabled(False)
-        self.export_one_btn = QPushButton("Eksportuj wybraną grafikę")
+        self.export_one_btn = QPushButton("Export selected image")
         self.export_one_btn.clicked.connect(self.export_selected)
-        self.export_all_btn = QPushButton("Eksportuj wszystkie grafiki")
+        self.export_all_btn = QPushButton("Export all images")
         self.export_all_btn.clicked.connect(self.export_all)
         bottom.addWidget(self.import_btn)
         bottom.addWidget(self.restore_btn)
@@ -222,19 +231,68 @@ class MainWindow(QMainWindow):
         main.addLayout(bottom)
 
         self.setStatusBar(QStatusBar())
-        self.setStatus("Gotowy — podmiany są na razie tylko w podglądzie")
+        self.apply_language()
+        self.setStatus("Ready — replacements are preview-only for now")
+
+    def text(self, polish, english):
+        return english if self.language == "ENG" else polish
+
+    def toggle_language(self):
+        self.language = "PL" if self.language == "ENG" else "ENG"
+        self.apply_language()
+        self.setStatus(self.text("Gotowy — podmiany są na razie tylko w podglądzie", "Ready — replacements are preview-only for now"))
+        if self.reader is not None and self.selected_resource is not None:
+            self.select_resource()
+
+    def apply_language(self):
+        en = self.language == "ENG"
+        self.setWindowTitle("Airline Tycoon File Explorer — Windows Edition 0.6")
+        self.open_btn.setText("Open GLI archive" if en else "Otwórz archiwum GLI")
+        self.file_label.setText("No archive opened" if en and self.reader is None else ("Nie otwarto archiwum" if self.reader is None else os.path.basename(self.current_path or "")))
+        self.language_btn.setText("PL" if en else "ENG")
+        self.language_btn.setToolTip("Switch to Polish" if en else "Switch to English")
+        self.search.setPlaceholderText("Search resources…" if en else "Szukaj zasobu…")
+        self.table.setHorizontalHeaderLabels(["Name", "Dimensions", "Format", "Bytes", "Offset"] if en else ["Nazwa", "Wymiary", "Format", "Bajty", "Offset"])
+        self.original_box.setTitle("Original from archive" if en else "Oryginał z archiwum")
+        self.replacement_box.setTitle("Replacement preview" if en else "Podgląd podmiany")
+        if self.current_image is None:
+            self.preview.setText("Select an image from the list" if en else "Wybierz grafikę z listy")
+        if not self.replacements or (self.selected_resource and self.selected_resource["name"] not in self.replacements):
+            self.replacement_preview.setText("No image imported" if en else "Nie zaimportowano grafiki")
+        self.zoom_label.setText("Zoom" if en else "Powiększenie")
+        self.tabs.setTabText(0, "Resource information" if en else "Informacje o zasobie")
+        self.tabs.setTabText(1, "HEX header" if en else "Nagłówek HEX")
+        self.tabs.setTabText(2, "Archive information" if en else "Informacje o archiwum")
+        if self.reader is not None and self.current_path and self.archive_size is not None:
+            count = len(self.reader.resources)
+            if en:
+                archive_text = (f"File: {os.path.basename(self.current_path)}\nFormat: GLIB2\nSize: {self.archive_size:,} B ({self.archive_size / 1024:.2f} KB)\n"
+                                f"Resources: {count}\nResource table start: 0x48\nEntry size: 17 B\n\n"
+                                "PNG replacements in version 0.6 are temporary and do not modify the source file.")
+            else:
+                archive_text = (f"Plik: {os.path.basename(self.current_path)}\nFormat: GLIB2\nRozmiar: {self.archive_size:,} B ({self.archive_size / 1024:.2f} KB)\n"
+                                f"Liczba zasobów: {count}\nPoczątek tabeli: 0x48\nRozmiar wpisu: 17 B\n\n"
+                                "Podmiany PNG w wersji 0.6 są tymczasowe i nie zmieniają pliku źródłowego.")
+            self.archive_info.setPlainText(archive_text)
+        self.import_btn.setText("Import PNG — preview replacement" if en else "Importuj PNG — podgląd podmiany")
+        self.restore_btn.setText("Restore original" if en else "Przywróć oryginał")
+        self.export_one_btn.setText("Export selected image" if en else "Eksportuj wybraną grafikę")
+        self.export_all_btn.setText("Export all images" if en else "Eksportuj wszystkie grafiki")
 
     def setStatus(self, message):
+        # Status strings are passed in both languages by the UI actions.
         self.statusBar().showMessage(message)
 
-    def clear_replacement_preview(self, message="Nie zaimportowano grafiki"):
+    def clear_replacement_preview(self, message=None):
+        if message is None:
+            message = self.text("Nie zaimportowano grafiki", "No image imported")
         self.replacement_preview.setPixmap(QPixmap())
         self.replacement_preview.setText(message)
         self.restore_btn.setEnabled(False)
 
     def open_archive(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Otwórz archiwum GLI", "", "Archiwa GLI (*.gli);;Wszystkie pliki (*.*)"
+            self, "Open GLI archive" if self.language == "ENG" else "Otwórz archiwum GLI", "", "GLI archives (*.gli);;All files (*.*)" if self.language == "ENG" else "Archiwa GLI (*.gli);;Wszystkie pliki (*.*)"
         )
         if not path:
             return
@@ -246,24 +304,28 @@ class MainWindow(QMainWindow):
             self.file_label.setText(os.path.basename(path))
             self.populate_table(reader.resources)
             size = os.path.getsize(path)
-            self.archive_info.setPlainText(
-                f"Plik: {os.path.basename(path)}\n"
-                f"Format: GLIB2\nRozmiar: {size:,} B ({size / 1024:.2f} KB)\n"
-                f"Liczba zasobów: {len(reader.resources)}\n"
-                f"Początek tabeli: 0x48\nRozmiar wpisu: 17 B\n\n"
-                "Podmiany PNG w wersji 0.6 są tymczasowe i nie zmieniają pliku źródłowego."
-            )
+            self.archive_size = size
+            if self.language == "ENG":
+                archive_text = (f"File: {os.path.basename(path)}\nFormat: GLIB2\nSize: {size:,} B ({size / 1024:.2f} KB)\n"
+                                f"Resources: {len(reader.resources)}\nResource table start: 0x48\nEntry size: 17 B\n\n"
+                                "PNG replacements in version 0.6 are temporary and do not modify the source file.")
+            else:
+                archive_text = (f"Plik: {os.path.basename(path)}\nFormat: GLIB2\nRozmiar: {size:,} B ({size / 1024:.2f} KB)\n"
+                                f"Liczba zasobów: {len(reader.resources)}\nPoczątek tabeli: 0x48\nRozmiar wpisu: 17 B\n\n"
+                                "Podmiany PNG w wersji 0.6 są tymczasowe i nie zmieniają pliku źródłowego.")
+            self.archive_info.setPlainText(archive_text)
+            self.apply_language()
             self.info.clear()
             self.hex_view.clear()
-            self.preview.setText("Wybierz grafikę z listy")
+            self.preview.setText("Select an image from the list" if self.language == "ENG" else "Wybierz grafikę z listy")
             self.preview.setPixmap(QPixmap())
             self.clear_replacement_preview()
             self.selected_resource = None
             self.current_image = None
-            self.setStatus(f"Otwarto {os.path.basename(path)} — {len(reader.resources)} zasobów")
+            self.setStatus(f"Opened {os.path.basename(path)} — {len(reader.resources)} resources" if self.language == "ENG" else f"Otwarto {os.path.basename(path)} — {len(reader.resources)} zasobów")
         except Exception as exc:
-            QMessageBox.critical(self, "Błąd odczytu", str(exc))
-            self.setStatus("Nie udało się otworzyć archiwum")
+            QMessageBox.critical(self, "Read error" if self.language == "ENG" else "Błąd odczytu", str(exc))
+            self.setStatus("Could not open archive" if self.language == "ENG" else "Nie udało się otworzyć archiwum")
 
     def populate_table(self, resources):
         self.visible_resources = list(resources)
@@ -271,7 +333,7 @@ class MainWindow(QMainWindow):
         for row, r in enumerate(resources):
             values = [
                 r["name"], f'{r["width"]} × {r["height"]}',
-                r["format"] or "NIEZNANY", str(r["data_size"]), hex(r["offset"])
+                r["format"] or ("UNKNOWN" if self.language == "ENG" else "NIEZNANY"), str(r["data_size"]), hex(r["offset"])
             ]
             for col, value in enumerate(values):
                 self.table.setItem(row, col, QTableWidgetItem(value))
@@ -296,36 +358,36 @@ class MainWindow(QMainWindow):
         self.hex_view.setPlainText(header.hex(" ").upper())
         end = start + resource["header_size"] + resource["data_size"]
         replacement = self.replacements.get(resource["name"])
-        self.info.setPlainText(
-            f"Nazwa: {resource['name']}\n"
-            f"Wymiary: {resource['width']} × {resource['height']} px\n"
-            f"Format: {resource['format'] or 'NIEZNANY'}\n"
-            f"Rozmiar danych: {resource['data_size']:,} B\n"
-            f"Offset: {hex(start)}\nNagłówek: {resource['header_size']} B\n"
-            f"Koniec danych: {hex(end)}\n\n"
-            + ("Grafika RGB565" if resource["format"] == "RGB565" else
-               "Grafika RGB888" if resource["format"] == "RGB888" else
-               "Format nierozpoznany — wymaga analizy.")
-            + (f"\n\nPodmiana PNG: {replacement['width']} × {replacement['height']} px — gotowa do dalszego etapu"
-               if replacement else "\n\nPodmiana PNG: brak")
-        )
+        if self.language == "ENG":
+            details = (f"Name: {resource['name']}\nDimensions: {resource['width']} × {resource['height']} px\n"
+                       f"Format: {resource['format'] or 'UNKNOWN'}\nData size: {resource['data_size']:,} B\n"
+                       f"Offset: {hex(start)}\nHeader: {resource['header_size']} B\nEnd of data: {hex(end)}\n\n"
+                       + ("RGB565 image" if resource["format"] == "RGB565" else "RGB888 image" if resource["format"] == "RGB888" else "Unrecognized format — further analysis required.")
+                       + (f"\n\nPNG replacement: {replacement['width']} × {replacement['height']} px — ready for the next stage" if replacement else "\n\nPNG replacement: none"))
+        else:
+            details = (f"Nazwa: {resource['name']}\nWymiary: {resource['width']} × {resource['height']} px\n"
+                       f"Format: {resource['format'] or 'NIEZNANY'}\nRozmiar danych: {resource['data_size']:,} B\n"
+                       f"Offset: {hex(start)}\nNagłówek: {resource['header_size']} B\nKoniec danych: {hex(end)}\n\n"
+                       + ("Grafika RGB565" if resource["format"] == "RGB565" else "Grafika RGB888" if resource["format"] == "RGB888" else "Format nierozpoznany — wymaga analizy.")
+                       + (f"\n\nPodmiana PNG: {replacement['width']} × {replacement['height']} px — gotowa do dalszego etapu" if replacement else "\n\nPodmiana PNG: brak"))
+        self.info.setPlainText(details)
         self.current_image = None
         if resource["format"]:
             try:
                 self.current_image = self.reader.extract_image(resource["name"])
                 self.update_preview()
             except Exception as exc:
-                self.preview.setText(f"Błąd podglądu: {exc}")
+                self.preview.setText((f"Preview error: {exc}" if self.language == "ENG" else f"Błąd podglądu: {exc}"))
                 self.preview.setPixmap(QPixmap())
         else:
-            self.preview.setText("Nieznany format grafiki")
+            self.preview.setText("Unknown image format" if self.language == "ENG" else "Nieznany format grafiki")
             self.preview.setPixmap(QPixmap())
         if replacement:
             self.update_replacement_preview()
             self.restore_btn.setEnabled(True)
         else:
             self.clear_replacement_preview()
-        self.setStatus(f"Wybrano zasób: {resource['name']}")
+        self.setStatus(f"Selected resource: {resource['name']}" if self.language == "ENG" else f"Wybrano zasób: {resource['name']}")
 
     def _set_image_on_label(self, label, image):
         if image is None:
@@ -362,14 +424,14 @@ class MainWindow(QMainWindow):
 
     def import_replacement(self):
         if self.reader is None or self.selected_resource is None:
-            QMessageBox.information(self, "Import PNG", "Najpierw otwórz archiwum i wybierz grafikę z listy.")
+            QMessageBox.information(self, "Import PNG", "Open an archive and select an image first." if self.language == "ENG" else "Najpierw otwórz archiwum i wybierz grafikę z listy.")
             return
         resource = self.selected_resource
         if resource["format"] not in ("RGB565", "RGB888"):
-            QMessageBox.warning(self, "Import PNG", "Wybrany zasób nie jest rozpoznaną grafiką RGB565/RGB888.")
+            QMessageBox.warning(self, "Import PNG", "The selected resource is not a recognized RGB565/RGB888 image." if self.language == "ENG" else "Wybrany zasób nie jest rozpoznaną grafiką RGB565/RGB888.")
             return
 
-        path, _ = QFileDialog.getOpenFileName(self, "Wybierz grafikę PNG", "", "Obrazy PNG (*.png)")
+        path, _ = QFileDialog.getOpenFileName(self, "Select PNG image" if self.language == "ENG" else "Wybierz grafikę PNG", "", "PNG images (*.png)" if self.language == "ENG" else "Obrazy PNG (*.png)")
         if not path:
             return
 
@@ -377,7 +439,7 @@ class MainWindow(QMainWindow):
             from PIL import Image
             with Image.open(path) as source:
                 if source.format != "PNG":
-                    raise ValueError("Wybrany plik nie jest prawidłowym plikiem PNG.")
+                    raise ValueError("The selected file is not a valid PNG image." if self.language == "ENG" else "Wybrany plik nie jest prawidłowym plikiem PNG.")
                 replacement_image = source.convert("RGB")
 
             expected = (resource["width"], resource["height"])
@@ -385,11 +447,11 @@ class MainWindow(QMainWindow):
             if received != expected:
                 QMessageBox.warning(
                     self,
-                    "Niezgodne wymiary",
-                    f"Grafika ma nieprawidłowe wymiary.\n\n"
-                    f"Wymagane: {expected[0]} × {expected[1]} px\n"
-                    f"Otrzymane: {received[0]} × {received[1]} px\n\n"
-                    "Na tym etapie nie skalujemy grafiki automatycznie."
+                    "Dimension mismatch" if self.language == "ENG" else "Niezgodne wymiary",
+                    f"The image dimensions do not match.\n\n" if self.language == "ENG" else "Grafika ma nieprawidłowe wymiary.\n\n"
+                    f"Required: {expected[0]} × {expected[1]} px\n" if self.language == "ENG" else f"Wymagane: {expected[0]} × {expected[1]} px\n"
+                    f"Received: {received[0]} × {received[1]} px\n\n" if self.language == "ENG" else f"Otrzymane: {received[0]} × {received[1]} px\n\n"
+                    "Images are not scaled automatically at this stage." if self.language == "ENG" else "Na tym etapie nie skalujemy grafiki automatycznie."
                 )
                 return
 
@@ -400,14 +462,18 @@ class MainWindow(QMainWindow):
                 "source_path": path,
             }
             self.update_replacement_preview()
-            self.info.append(
-                f"\n\nZaimportowano PNG: {os.path.basename(path)}\n"
-                f"Wymiary: {received[0]} × {received[1]} px\n"
-                "Status: podgląd podmiany — oryginalny plik GLI nie został zmieniony."
-            )
-            self.setStatus(f"Zaimportowano podgląd podmiany dla zasobu {resource['name']}")
+            if self.language == "ENG":
+                import_details = (f"\n\nPNG imported: {os.path.basename(path)}\n"
+                                  f"Dimensions: {received[0]} × {received[1]} px\n"
+                                  "Status: replacement preview — the original GLI file has not been modified.")
+            else:
+                import_details = (f"\n\nZaimportowano PNG: {os.path.basename(path)}\n"
+                                  f"Wymiary: {received[0]} × {received[1]} px\n"
+                                  "Status: podgląd podmiany — oryginalny plik GLI nie został zmieniony.")
+            self.info.append(import_details)
+            self.setStatus(f"Imported replacement preview for resource {resource['name']}" if self.language == "ENG" else f"Zaimportowano podgląd podmiany dla zasobu {resource['name']}")
         except Exception as exc:
-            QMessageBox.critical(self, "Błąd importu PNG", str(exc))
+            QMessageBox.critical(self, "PNG import error" if self.language == "ENG" else "Błąd importu PNG", str(exc))
 
     def restore_original(self):
         if self.selected_resource is None:
@@ -415,32 +481,32 @@ class MainWindow(QMainWindow):
         name = self.selected_resource["name"]
         if name in self.replacements:
             del self.replacements[name]
-        self.clear_replacement_preview("Przywrócono oryginał")
+        self.clear_replacement_preview(self.text("Przywrócono oryginał", "Original restored"))
         self.select_resource()
-        self.setStatus(f"Przywrócono oryginalny podgląd zasobu {name}")
+        self.setStatus(f"Restored original preview for resource {name}" if self.language == "ENG" else f"Przywrócono oryginalny podgląd zasobu {name}")
 
     def export_selected(self):
         if self.reader is None or self.selected_resource is None:
-            QMessageBox.information(self, "Eksport PNG", "Najpierw otwórz archiwum i wybierz grafikę.")
+            QMessageBox.information(self, "PNG export", "Open an archive and select an image first." if self.language == "ENG" else "Najpierw otwórz archiwum i wybierz grafikę.")
             return
         r = self.selected_resource
         if not r["format"]:
-            QMessageBox.warning(self, "Eksport PNG", "Wybrany zasób nie jest rozpoznaną grafiką.")
+            QMessageBox.warning(self, "PNG export", "The selected resource is not a recognized image." if self.language == "ENG" else "Wybrany zasób nie jest rozpoznaną grafiką.")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Zapisz grafikę", r["name"] + ".png", "Obraz PNG (*.png)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save image" if self.language == "ENG" else "Zapisz grafikę", r["name"] + ".png", "PNG image (*.png)" if self.language == "ENG" else "Obraz PNG (*.png)")
         if not path:
             return
         try:
             self.reader.extract_image(r["name"]).save(path, "PNG")
-            self.setStatus(f"Zapisano oryginalną grafikę: {path}")
+            self.setStatus(f"Saved original image: {path}" if self.language == "ENG" else f"Zapisano oryginalną grafikę: {path}")
         except Exception as exc:
-            QMessageBox.critical(self, "Błąd eksportu", str(exc))
+            QMessageBox.critical(self, "Export error" if self.language == "ENG" else "Błąd eksportu", str(exc))
 
     def export_all(self):
         if self.reader is None:
-            QMessageBox.information(self, "Eksport ZIP", "Najpierw otwórz archiwum GLI.")
+            QMessageBox.information(self, "ZIP export", "Open a GLI archive first." if self.language == "ENG" else "Najpierw otwórz archiwum GLI.")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Zapisz archiwum ZIP", "GLI_EXPORT.zip", "Archiwum ZIP (*.zip)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save ZIP archive" if self.language == "ENG" else "Zapisz archiwum ZIP", "GLI_EXPORT.zip", "ZIP archive (*.zip)" if self.language == "ENG" else "Archiwum ZIP (*.zip)")
         if not path:
             return
         if not path.lower().endswith(".zip"):
@@ -457,11 +523,11 @@ class MainWindow(QMainWindow):
                     archive.writestr(r["name"] + ".png", buffer.getvalue())
                     count += 1
             if count == 0:
-                QMessageBox.information(self, "Eksport ZIP", "Nie znaleziono grafik do eksportu.")
+                QMessageBox.information(self, "ZIP export", "No images found to export." if self.language == "ENG" else "Nie znaleziono grafik do eksportu.")
             else:
-                self.setStatus(f"Wyeksportowano {count} oryginalnych grafik do {path}")
+                self.setStatus(f"Exported {count} original images to {path}" if self.language == "ENG" else f"Wyeksportowano {count} oryginalnych grafik do {path}")
         except Exception as exc:
-            QMessageBox.critical(self, "Błąd eksportu", str(exc))
+            QMessageBox.critical(self, "Export error" if self.language == "ENG" else "Błąd eksportu", str(exc))
 
 
 def main():
