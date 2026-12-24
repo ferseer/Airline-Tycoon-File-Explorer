@@ -1,12 +1,25 @@
-# Airline Tycoon File Explorer — Windows Edition
+Airline Tycoon File Explorer is a standalone Windows application designed to explore and manage GLIB2 (.gli) archives from the classic Airline Tycoon game.
 
-To jest pierwszy natywny prototyp aplikacji Windows.
+Features:
 
-## Co zawiera
-- Otwieranie archiwów `.gli` w formacie GLIB2
-- Lista i filtrowanie zasobów
-- Podgląd grafik RGB565 i RGB888
-- Powiększanie obrazu
-- Informacje o zasobie i nagłówek HEX
-- Eksport wybranej grafiki do PNG
-- Eksport wszystkich rozpoznanych grafik do ZIP
+Open and browse GLI archives.
+
+View extracted graphics in RGB565 and RGB888 formats.
+
+Preview images with adjustable zoom.
+
+Import custom PNG images for replacement previews.
+
+Compare original and replacement graphics side by side.
+
+Check image dimensions and compatibility.
+
+Restore original graphics at any time.
+
+Export individual images as PNG.
+
+Export all supported graphics into a ZIP archive.
+
+Built with Python, PySide6, Pillow and NumPy.
+
+The application runs as a standalone Windows executable and does not require Python or an internet connection.
